@@ -7,16 +7,17 @@ use std::cell::RefCell;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::time::{Duration, Instant};
-use windows::core::w;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::{RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_INPUTSINK};
+use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
-    TranslateMessage, MSG, WM_INPUT, WNDCLASSW, WS_OVERLAPPED,
+    TranslateMessage, MSG, SW_SHOWNORMAL, WM_INPUT, WNDCLASSW, WS_OVERLAPPED,
 };
 
 use crate::hid::parse_touchpad_input;
@@ -68,7 +69,35 @@ fn is_triangle_formation(contacts: &[crate::hid::Contact], x_range: i32, y_range
     thumb_below && top_spread
 }
 
+unsafe fn ensure_elevated() -> bool {
+    if IsUserAnAdmin().as_bool() {
+        return true;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let mut wide: Vec<u16> = exe.as_os_str().to_string_lossy().encode_utf16().collect();
+        wide.push(0);
+        let res = ShellExecuteW(
+            None,
+            w!("runas"),
+            PCWSTR(wide.as_ptr()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        );
+        // If ShellExecuteW > 32, elevated instance was launched; exit this non-elevated one.
+        if res.0 as isize > 32 {
+            return false;
+        }
+    }
+    true
+}
+
 fn main() {
+    unsafe {
+        if !ensure_elevated() {
+            return;
+        }
+    }
     log_msg("=== Starting HIG-Three ===");
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
